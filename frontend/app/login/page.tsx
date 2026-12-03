@@ -1,12 +1,40 @@
 "use client";
 
 import Script from "next/script";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ShieldCheck } from "lucide-react";
 
 const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID?.trim();
-const apiUrl = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api").replace(/\/$/, "");
-const loginUri = `${apiUrl}/auth/google/callback`;
+const apiBaseUrl = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api").replace(/\/+$/, "");
+
+type GoogleButtonOptions = {
+  type: "standard";
+  shape: "rectangular";
+  theme: "outline";
+  text: "signin_with";
+  size: "large";
+  width: number;
+  logo_alignment: "left";
+};
+
+type GoogleIdentityApi = {
+  accounts: {
+    id: {
+      initialize: (options: { client_id: string; ux_mode: "redirect"; login_uri: string; auto_select: false }) => void;
+      renderButton: (parent: HTMLElement, options: GoogleButtonOptions) => void;
+    };
+  };
+};
+
+declare global {
+  interface Window {
+    google?: GoogleIdentityApi;
+  }
+}
+
+const subscribeToOrigin = () => () => {};
+const getAppOrigin = () => window.location.origin;
+const getServerAppOrigin = () => "";
 
 const signInErrors: Record<string, string> = {
   csrf: "Google sign-in could not be verified. Please try again.",
@@ -18,6 +46,34 @@ const signInErrors: Record<string, string> = {
 
 export default function LoginPage() {
   const [scriptFailed, setScriptFailed] = useState(false);
+  const [scriptLoaded, setScriptLoaded] = useState(false);
+  const appOrigin = useSyncExternalStore(subscribeToOrigin, getAppOrigin, getServerAppOrigin);
+  const googleButtonRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const googleIdentity = window.google;
+    const buttonElement = googleButtonRef.current;
+    if (!clientId || !scriptLoaded || !appOrigin || !googleIdentity || !buttonElement) return;
+
+    const loginUri = new URL(`${apiBaseUrl}/auth/google/callback`, appOrigin).toString();
+    googleIdentity.accounts.id.initialize({
+      client_id: clientId,
+      ux_mode: "redirect",
+      login_uri: loginUri,
+      auto_select: false,
+    });
+    buttonElement.replaceChildren();
+    googleIdentity.accounts.id.renderButton(buttonElement, {
+      type: "standard",
+      shape: "rectangular",
+      theme: "outline",
+      text: "signin_with",
+      size: "large",
+      width: 340,
+      logo_alignment: "left",
+    });
+  }, [appOrigin, scriptLoaded]);
+
   const search = useSyncExternalStore(
     (onChange) => {
       window.addEventListener("popstate", onChange);
@@ -31,7 +87,7 @@ export default function LoginPage() {
 
   return (
     <main className="grid min-h-screen place-items-center bg-[#f5f7f4] px-4 py-10">
-      {clientId && <Script src="https://accounts.google.com/gsi/client" strategy="afterInteractive" onError={() => setScriptFailed(true)} />}
+      {clientId && <Script src="https://accounts.google.com/gsi/client" strategy="afterInteractive" onLoad={() => setScriptLoaded(true)} onError={() => setScriptFailed(true)} />}
       <section className="w-full max-w-[440px] rounded-2xl border border-[#e0e7e1] bg-white p-7 shadow-[0_18px_50px_rgba(27,54,36,0.08)] sm:p-9" aria-labelledby="login-title">
         <div className="mb-8 flex items-center gap-3">
           <div className="grid size-11 place-items-center rounded-xl bg-[#236b52] font-[Manrope,sans-serif] text-xl font-extrabold text-white shadow-sm" aria-hidden="true">O</div>
@@ -54,10 +110,7 @@ export default function LoginPage() {
           <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800" role="alert">Google sign-in could not load. Check your connection and reload this page.</p>
         ) : (
           <>
-            <div id="g_id_onload" data-client_id={clientId} data-login_uri={loginUri} data-auto_prompt="false" data-ux_mode="redirect" />
-            <div className="flex min-h-11 justify-center" aria-label="Google sign in button">
-              <div className="g_id_signin" data-type="standard" data-shape="rectangular" data-theme="outline" data-text="signin_with" data-size="large" data-width="340" data-logo_alignment="left" />
-            </div>
+            <div ref={googleButtonRef} className="flex min-h-11 justify-center" aria-label="Google sign in button" />
           </>
         )}
 
