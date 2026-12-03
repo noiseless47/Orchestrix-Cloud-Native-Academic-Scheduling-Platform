@@ -1,24 +1,58 @@
-# k8s/frontend-deployment.yaml
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: frontend
   namespace: routine-app
+  labels:
+    app.kubernetes.io/name: frontend
 spec:
   replicas: 2
   selector:
     matchLabels:
-      app: frontend
+      app.kubernetes.io/name: frontend
   template:
     metadata:
       labels:
-        app: frontend
+        app.kubernetes.io/name: frontend
     spec:
       containers:
         - name: frontend
-          image: abhijitray/routine-frontend:latest
+          image: docker.io/abhijitray/routine-frontend:latest
+          imagePullPolicy: IfNotPresent
           ports:
-            - containerPort: 3000
+            - name: http
+              containerPort: 3000
           env:
-            - name: NEXT_PUBLIC_API_URL
-              value: http://backend-service:5000
+            - name: NODE_ENV
+              value: production
+            - name: PORT
+              value: "3000"
+          startupProbe:
+            httpGet:
+              path: /login
+              port: http
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /login
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 750m
+              memory: 768Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 100
+            capabilities:
+              drop: ["ALL"]

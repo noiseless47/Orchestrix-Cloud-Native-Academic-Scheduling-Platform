@@ -1,60 +1,345 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: backend
+  name: gateway
   namespace: routine-app
   labels:
-    app: backend
+    app.kubernetes.io/name: gateway
 spec:
   replicas: 2
   selector:
     matchLabels:
-      app: backend
-  strategy:
-    type: RollingUpdate
-    rollingUpdate:
-      maxUnavailable: 1
-      maxSurge: 1
+      app.kubernetes.io/name: gateway
   template:
     metadata:
       labels:
-        app: backend
+        app.kubernetes.io/name: gateway
     spec:
       containers:
-        - name: backend
-          image: abhijitray/routine-backend:latest
-          imagePullPolicy: Always
+        - name: gateway
+          image: docker.io/abhijitray/routine-backend:latest
+          imagePullPolicy: IfNotPresent
+          command: ["node", "src/gateway.js"]
           ports:
-            - containerPort: 5000
-
+            - name: http
+              containerPort: 5000
+          envFrom:
+            - configMapRef:
+                name: orchestrix-config
           env:
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: orchestrix-secrets
+                  key: jwt-secret
+            - name: GOOGLE_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: orchestrix-secrets
+                  key: google-client-id
+            - name: GOOGLE_ALLOWED_DOMAIN
+              valueFrom:
+                secretKeyRef:
+                  name: orchestrix-secrets
+                  key: google-allowed-domain
+                  optional: true
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 100
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: subjects
+  namespace: routine-app
+  labels:
+    app.kubernetes.io/name: subjects
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: subjects
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: subjects
+    spec:
+      containers:
+        - name: subjects
+          image: docker.io/abhijitray/routine-backend:latest
+          imagePullPolicy: IfNotPresent
+          command: ["node", "src/service.js"]
+          ports:
+            - name: http
+              containerPort: 5101
+          env:
+            - name: DOMAIN
+              value: subjects
+            - name: PORT
+              value: "5101"
             - name: MONGO_URI
               valueFrom:
                 secretKeyRef:
-                  name: mongo-uri-secret
-                  key: connection-string
-
+                  name: orchestrix-database-uris
+                  key: subjects
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 20
           resources:
             requests:
-              cpu: "100m"
-              memory: "128Mi"
+              cpu: 100m
+              memory: 128Mi
             limits:
-              cpu: "500m"
-              memory: "512Mi"
-
-          # REMOVED livenessProbe and readinessProbe - add /health route first
-
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 100
+            capabilities:
+              drop: ["ALL"]
 ---
-apiVersion: v1
-kind: Service
+apiVersion: apps/v1
+kind: Deployment
 metadata:
-  name: backend-service
+  name: teachers
   namespace: routine-app
+  labels:
+    app.kubernetes.io/name: teachers
 spec:
+  replicas: 1
   selector:
-    app: backend
-  ports:
-    - protocol: TCP
-      port: 5000
-      targetPort: 5000
-  type: ClusterIP
+    matchLabels:
+      app.kubernetes.io/name: teachers
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: teachers
+    spec:
+      containers:
+        - name: teachers
+          image: docker.io/abhijitray/routine-backend:latest
+          imagePullPolicy: IfNotPresent
+          command: ["node", "src/service.js"]
+          ports:
+            - name: http
+              containerPort: 5102
+          env:
+            - name: DOMAIN
+              value: teachers
+            - name: PORT
+              value: "5102"
+            - name: MONGO_URI
+              valueFrom:
+                secretKeyRef:
+                  name: orchestrix-database-uris
+                  key: teachers
+            - name: SUBJECTS_URL
+              value: http://subjects:5101
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 100
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sections
+  namespace: routine-app
+  labels:
+    app.kubernetes.io/name: sections
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sections
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sections
+    spec:
+      containers:
+        - name: sections
+          image: docker.io/abhijitray/routine-backend:latest
+          imagePullPolicy: IfNotPresent
+          command: ["node", "src/service.js"]
+          ports:
+            - name: http
+              containerPort: 5103
+          env:
+            - name: DOMAIN
+              value: sections
+            - name: PORT
+              value: "5103"
+            - name: MONGO_URI
+              valueFrom:
+                secretKeyRef:
+                  name: orchestrix-database-uris
+                  key: sections
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 100
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: routines
+  namespace: routine-app
+  labels:
+    app.kubernetes.io/name: routines
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: routines
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: routines
+    spec:
+      containers:
+        - name: routines
+          image: docker.io/abhijitray/routine-backend:latest
+          imagePullPolicy: IfNotPresent
+          command: ["node", "src/service.js"]
+          ports:
+            - name: http
+              containerPort: 5104
+          env:
+            - name: DOMAIN
+              value: routines
+            - name: PORT
+              value: "5104"
+            - name: MONGO_URI
+              valueFrom:
+                secretKeyRef:
+                  name: orchestrix-database-uris
+                  key: routines
+            - name: SUBJECTS_URL
+              value: http://subjects:5101
+            - name: TEACHERS_URL
+              value: http://teachers:5102
+            - name: SECTIONS_URL
+              value: http://sections:5103
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 150m
+              memory: 192Mi
+            limits:
+              cpu: 750m
+              memory: 768Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 100
+            capabilities:
+              drop: ["ALL"]

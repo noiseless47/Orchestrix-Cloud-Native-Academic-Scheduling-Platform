@@ -100,3 +100,5 @@ terraform.tfstate.backup**/.terraform/*
 variables.tfvars
 *.tfvars
 *.tfvars.json
+
+Report/

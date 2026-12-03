@@ -1,35 +1,79 @@
-# k8s/services.yaml
 apiVersion: v1
 kind: Service
 metadata:
-  name: mongo
+  name: gateway
   namespace: routine-app
 spec:
   selector:
-    app: mongo
+    app.kubernetes.io/name: gateway
   ports:
-    - port: 27017
+    - name: http
+      port: 5000
+      targetPort: http
+  type: ClusterIP
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: backend-service
+  name: subjects
   namespace: routine-app
 spec:
   selector:
-    app: backend
+    app.kubernetes.io/name: subjects
   ports:
-    - port: 5000
-      targetPort: 5000
+    - name: http
+      port: 5101
+      targetPort: http
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: frontend-service
+  name: teachers
   namespace: routine-app
 spec:
   selector:
-    app: frontend
+    app.kubernetes.io/name: teachers
   ports:
-    - port: 80
-      targetPort: 3000
+    - name: http
+      port: 5102
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sections
+  namespace: routine-app
+spec:
+  selector:
+    app.kubernetes.io/name: sections
+  ports:
+    - name: http
+      port: 5103
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: routines
+  namespace: routine-app
+spec:
+  selector:
+    app.kubernetes.io/name: routines
+  ports:
+    - name: http
+      port: 5104
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+  namespace: routine-app
+spec:
+  selector:
+    app.kubernetes.io/name: frontend
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+  type: ClusterIP

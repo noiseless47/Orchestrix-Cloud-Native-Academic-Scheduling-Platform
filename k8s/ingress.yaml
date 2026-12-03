@@ -1,20 +1,31 @@
-# k8s/ingress.yaml
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: routine-ingress
+  name: orchestrix
   namespace: routine-app
   annotations:
-    nginx.ingress.kubernetes.io/rewrite-target: /
+    nginx.ingress.kubernetes.io/proxy-body-size: 2m
 spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - orchestrix.example.com
+      secretName: orchestrix-tls
   rules:
-    - host: routine.local
+    - host: orchestrix.example.com
       http:
         paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: gateway
+                port:
+                  number: 5000
           - path: /
             pathType: Prefix
             backend:
               service:
-                name: frontend-service
+                name: frontend
                 port:
                   number: 80
