@@ -29,6 +29,19 @@ router.post("/google/callback", express.urlencoded({ extended: false, limit: "16
       return res.redirect(303, frontendRedirect("/login?error=account"));
     }
     const allowedDomain = process.env.GOOGLE_ALLOWED_DOMAIN?.trim().toLowerCase();
+    if (process.env.NODE_ENV === "production" && !allowedDomain) {
+      return res.redirect(303, frontendRedirect("/login?error=configuration"));
+    }
+    const allowedEmails = (process.env.GOOGLE_ALLOWED_EMAILS || "")
+      .split(",")
+      .map((email) => email.trim().toLowerCase())
+      .filter(Boolean);
+    if (process.env.NODE_ENV === "production" && !allowedEmails.length) {
+      return res.redirect(303, frontendRedirect("/login?error=configuration"));
+    }
+    if (allowedEmails.length && !allowedEmails.includes(profile.email.toLowerCase())) {
+      return res.redirect(303, frontendRedirect("/login?error=domain"));
+    }
     if (allowedDomain && profile.hd?.toLowerCase() !== allowedDomain) {
       return res.redirect(303, frontendRedirect("/login?error=domain"));
     }

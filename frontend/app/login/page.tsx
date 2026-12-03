@@ -1,7 +1,7 @@
 "use client";
 
 import Script from "next/script";
-import { useEffect, useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { ShieldCheck } from "lucide-react";
 
 const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID?.trim();
@@ -17,13 +17,17 @@ const signInErrors: Record<string, string> = {
 };
 
 export default function LoginPage() {
-  const [errorMessage, setErrorMessage] = useState("");
   const [scriptFailed, setScriptFailed] = useState(false);
-
-  useEffect(() => {
-    const error = new URLSearchParams(window.location.search).get("error");
-    if (error) setErrorMessage(signInErrors[error] ?? "Could not sign in. Please try again.");
-  }, []);
+  const search = useSyncExternalStore(
+    (onChange) => {
+      window.addEventListener("popstate", onChange);
+      return () => window.removeEventListener("popstate", onChange);
+    },
+    () => window.location.search,
+    () => "",
+  );
+  const errorKey = new URLSearchParams(search).get("error");
+  const errorMessage = errorKey ? signInErrors[errorKey] ?? "Could not sign in. Please try again." : "";
 
   return (
     <main className="grid min-h-screen place-items-center bg-[#f5f7f4] px-4 py-10">

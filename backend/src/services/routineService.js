@@ -10,6 +10,69 @@ async function fetchJson(url) {
   return response.json();
 }
 
+export function findTeacherConstraintViolation(routine, profiles) {
+  const teacherLoads = new Map();
+  const teacherDailyLoads = new Map();
+  const teacherPeriods = new Map();
+  const occupiedTeachers = new Map();
+  const constraints = routine.constraints || {};
+
+  for (const section of routine.sections) {
+    for (const day of DAYS) {
+      const slots = section.timetable[day] || [];
+      const holidays = routine.meta?.holidays?.[section.name] || [];
+      for (let period = 0; period < slots.length; period++) {
+        const slot = slots[period];
+        if (!slot?.teacherId) continue;
+        if (holidays.includes(day)) return `A class would be scheduled on ${section.name}'s ${day} holiday`;
+
+        const teacherId = String(slot.teacherId);
+        const profile = profiles[teacherId];
+        if (!profile) return `Teacher ${slot.teacherName || teacherId} could not be validated`;
+
+        const unavailable = Array.isArray(profile.availability)
+          ? profile.availability.find((rule) => rule.day === day)?.periodsUnavailable || []
+          : profile.availability?.day === day ? profile.availability.periodsUnavailable || [] : [];
+        if (unavailable.includes(period)) return `${profile.name} is unavailable on ${day}, period ${period + 1}`;
+
+        const position = `${day}:${period}`;
+        if (occupiedTeachers.get(position)?.has(teacherId)) return `${profile.name} would be assigned to two sections at the same time`;
+        if (!occupiedTeachers.has(position)) occupiedTeachers.set(position, new Set());
+        occupiedTeachers.get(position).add(teacherId);
+
+        teacherLoads.set(teacherId, (teacherLoads.get(teacherId) || 0) + 1);
+        const dayKey = `${teacherId}:${day}`;
+        teacherDailyLoads.set(dayKey, (teacherDailyLoads.get(dayKey) || 0) + 1);
+        if (!teacherPeriods.has(dayKey)) teacherPeriods.set(dayKey, new Set());
+        teacherPeriods.get(dayKey).add(period);
+      }
+    }
+  }
+
+  for (const [teacherId, weeklyLoad] of teacherLoads) {
+    const profile = profiles[teacherId];
+    const dailyLimit = Number(constraints.periodsPerDayMaxTeacher ?? constraints.maxClassesPerDay ?? profile.maxClassesPerDay);
+    const weeklyLimit = Number(constraints.maxClassesPerWeek ?? profile.maxClassesPerWeek);
+    const consecutiveLimit = Number(constraints.maxConsecutiveClasses ?? profile.maxConsecutiveClasses);
+    if (Number.isFinite(weeklyLimit) && weeklyLoad > weeklyLimit) return `${profile.name} would exceed the weekly class limit`;
+
+    for (const day of DAYS) {
+      const periods = teacherPeriods.get(`${teacherId}:${day}`);
+      if (!periods?.size) continue;
+      if (Number.isFinite(dailyLimit) && periods.size > dailyLimit) return `${profile.name} would exceed the daily class limit on ${day}`;
+      let run = 0;
+      for (let period = 0; period < routine.periodsPerDay; period++) {
+        if (periods.has(period)) run++;
+        else run = 0;
+        if (Number.isFinite(consecutiveLimit) && run > consecutiveLimit) return `${profile.name} would exceed the consecutive class limit on ${day}`;
+      }
+      const dailyCount = teacherDailyLoads.get(`${teacherId}:${day}`) || 0;
+      if (dailyCount !== periods.size) return `Could not validate ${profile.name}'s daily assignments`;
+    }
+  }
+  return null;
+}
+
 export const routineService = {
   async generateRoutine({ department, year, semester, batchYear, periodsPerDay = DEFAULT_PERIODS_PER_DAY, sectionsInput, constraints = {} }) {
     let sections = sectionsInput;
@@ -57,27 +120,20 @@ export const routineService = {
       });
     }
 
-    const teacherIds = [...new Set(sections.flatMap((section) =>
-      section.subjects.map((subject) => String(subject.teacherId)),
-    ))];
-    const teacherProfiles = {};
-    if (teacherIds.length) {
-      const teachersUrl = process.env.TEACHERS_URL || "http://teachers:5102";
-      try {
-        const teachers = await fetchJson(`${teachersUrl}/api/teachers?department=${encodeURIComponent(department)}`);
-        for (const teacher of teachers) {
-          if (teacherIds.includes(String(teacher._id))) {
-            teacherProfiles[String(teacher._id)] = {
-              name: teacher.name,
-              availability: teacher.availability,
-              maxClassesPerDay: teacher.maxClassesPerDay,
-              maxClassesPerWeek: teacher.maxClassesPerWeek,
-              maxConsecutiveClasses: teacher.maxConsecutiveClasses,
-            };
-          }
+    const teacherProfiles = await this.fetchTeacherProfiles(department);
+    for (const section of sections) {
+      for (const subject of section.subjects) {
+        const profile = teacherProfiles[String(subject.teacherId)];
+        if (!profile) {
+          const error = new Error(`Teacher ${subject.teacherId} is not available in department ${department}`);
+          error.status = 400;
+          throw error;
         }
-      } catch (_) {
-        // Generation remains available when optional teacher profile data is unavailable.
+        if (!profile.subjectIds.includes(String(subject.subjectId))) {
+          const error = new Error(`Teacher ${profile.name} is not assigned to subject ${subject.subjectName || subject.subjectId}`);
+          error.status = 400;
+          throw error;
+        }
       }
     }
 
@@ -116,7 +172,7 @@ export const routineService = {
       { new: true, upsert: true }
     );
 
-    // Persist teacher assignment history (best-effort)
+    // Keep one current assignment snapshot for each upserted routine.
     try {
       const docs = [];
       for (const sec of scheduled.sections) {
@@ -136,6 +192,7 @@ export const routineService = {
           });
         }
       }
+      await TeacherAssignmentHistory.deleteMany({ routineId: routine._id });
       if (docs.length) await TeacherAssignmentHistory.insertMany(docs);
     } catch (_) {
       // ignore history errors
@@ -168,22 +225,26 @@ export const routineService = {
   },
 
   async fetchTeacherProfiles(department) {
+    const teachersUrl = process.env.TEACHERS_URL || "http://teachers:5102";
+    let teachers;
     try {
-      const teachersUrl = process.env.TEACHERS_URL || "http://teachers:5102";
-      const teachers = await fetchJson(`${teachersUrl}/api/teachers?department=${encodeURIComponent(department)}`);
-      return Object.fromEntries(teachers.map((teacher) => [
-        String(teacher._id),
-        {
-          name: teacher.name,
-          availability: teacher.availability,
-          maxClassesPerDay: teacher.maxClassesPerDay,
-          maxClassesPerWeek: teacher.maxClassesPerWeek,
-          maxConsecutiveClasses: teacher.maxConsecutiveClasses,
-        },
-      ]));
-    } catch (_) {
-      return {};
+      teachers = await fetchJson(`${teachersUrl}/api/teachers?department=${encodeURIComponent(department)}`);
+    } catch (cause) {
+      const error = new Error("Teacher service is unavailable; schedule generation was stopped to preserve teacher constraints", { cause });
+      error.status = 503;
+      throw error;
     }
+    return Object.fromEntries(teachers.map((teacher) => [
+      String(teacher._id),
+      {
+        name: teacher.name,
+        subjectIds: (teacher.subjects || []).map((subject) => String(subject._id)),
+        availability: teacher.availability,
+        maxClassesPerDay: teacher.maxClassesPerDay,
+        maxClassesPerWeek: teacher.maxClassesPerWeek,
+        maxConsecutiveClasses: teacher.maxConsecutiveClasses,
+      },
+    ]));
   },
 
   async moveRoutineSlot({ id, sectionName, fromDay, fromPeriod, toDay, toPeriod }) {
@@ -222,28 +283,17 @@ export const routineService = {
     }
 
     const profiles = await this.fetchTeacherProfiles(routine.department);
-    const profile = profiles[String(source.teacherId)];
-    if (profile?.availability) {
-      const unavailable = profile.availability.find?.((rule) => rule.day === toDay)?.periodsUnavailable || [];
-      if (unavailable.includes(toPeriod)) {
-        const err = new Error("Teacher is unavailable during the target slot");
-        err.status = 409;
-        throw err;
-      }
-    }
-
-    for (const otherSection of routine.sections) {
-      if (otherSection.name === sectionName) continue;
-      const collision = otherSection.timetable[toDay]?.[toPeriod];
-      if (collision && String(collision.teacherId) === String(source.teacherId)) {
-        const err = new Error("Teacher already teaches another section in the target slot");
-        err.status = 409;
-        throw err;
-      }
-    }
-
+    const target = timetable[toDay][toPeriod];
     timetable[fromDay][fromPeriod] = null;
     timetable[toDay][toPeriod] = { ...source, day: toDay, period: toPeriod };
+    const violation = findTeacherConstraintViolation(routine, profiles);
+    if (violation) {
+      timetable[fromDay][fromPeriod] = source;
+      timetable[toDay][toPeriod] = target;
+      const err = new Error(violation);
+      err.status = 409;
+      throw err;
+    }
     routine.markModified("sections");
     return routine.save();
   },
@@ -257,6 +307,13 @@ export const routineService = {
       err.status = 404;
       throw err;
     }
+    if (!DAYS.includes(first.day) || !DAYS.includes(second.day)
+      || first.period < 0 || second.period < 0
+      || first.period >= routine.periodsPerDay || second.period >= routine.periodsPerDay) {
+      const err = new Error("A swap location is outside the timetable");
+      err.status = 400;
+      throw err;
+    }
     const firstSlot = firstSection.timetable[first.day]?.[first.period];
     const secondSlot = secondSection.timetable[second.day]?.[second.period];
     if (!firstSlot || !secondSlot) {
@@ -266,40 +323,16 @@ export const routineService = {
     }
 
     const profiles = await this.fetchTeacherProfiles(routine.department);
-    const holidayBySection = routine.meta?.holidays || {};
-    const validTargets = [
-      { section: firstSection, slot: secondSlot, day: first.day, period: first.period },
-      { section: secondSection, slot: firstSlot, day: second.day, period: second.period },
-    ];
-    for (const target of validTargets) {
-      if (holidayBySection[target.section.name]?.includes(target.day)) {
-        const err = new Error("The swap would place a class on a section holiday");
-        err.status = 409;
-        throw err;
-      }
-      const profile = profiles[String(target.slot.teacherId)];
-      const unavailable = profile?.availability?.find?.((rule) => rule.day === target.day)?.periodsUnavailable || [];
-      if (unavailable.includes(target.period)) {
-        const err = new Error("The swap would place a class during a teacher's unavailable period");
-        err.status = 409;
-        throw err;
-      }
-    }
-
-    for (const target of validTargets) {
-      for (const section of routine.sections) {
-        if (section.name === target.section.name) continue;
-        const collision = section.timetable[target.day]?.[target.period];
-        if (collision && String(collision.teacherId) === String(target.slot.teacherId)) {
-          const err = new Error("The swap would create a teacher collision");
-          err.status = 409;
-          throw err;
-        }
-      }
-    }
-
     firstSection.timetable[first.day][first.period] = { ...secondSlot, day: first.day, period: first.period };
     secondSection.timetable[second.day][second.period] = { ...firstSlot, day: second.day, period: second.period };
+    const violation = findTeacherConstraintViolation(routine, profiles);
+    if (violation) {
+      firstSection.timetable[first.day][first.period] = firstSlot;
+      secondSection.timetable[second.day][second.period] = secondSlot;
+      const err = new Error(violation);
+      err.status = 409;
+      throw err;
+    }
     routine.markModified("sections");
     return routine.save();
   }

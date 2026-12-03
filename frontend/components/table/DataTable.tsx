@@ -33,7 +33,12 @@ export default function DataTable<T>({
   const rowId = (row: T, index: number) => { const item = row as Record<string, unknown>; return String(item._id ?? item.id ?? index); };
   const pageIds = visible.map((row, index) => rowId(row, currentPage * pageSize + index));
   const allSelected = pageIds.length > 0 && pageIds.every((id) => selected.has(id));
-  const toggle = (id: string) => setSelected((previous) => { const next = new Set(previous); next.has(id) ? next.delete(id) : next.add(id); return next; });
+  const toggle = (id: string) => setSelected((previous) => {
+    const next = new Set(previous);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
   const toggleAll = () => setSelected((previous) => { const next = new Set(previous); if (allSelected) pageIds.forEach((id) => next.delete(id)); else pageIds.forEach((id) => next.add(id)); return next; });
   return <section className="data-table" aria-label="Records">
     <div className="data-toolbar"><div><strong>{loading ? "Loading records" : `${filtered.length} ${filtered.length === 1 ? "record" : "records"}`}</strong>{search && !loading && <span> matching “{search}”</span>}{selected.size > 0 && <span className="selection-count">{selected.size} selected</span>}</div>

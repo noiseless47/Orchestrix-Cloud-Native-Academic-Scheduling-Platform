@@ -6,7 +6,9 @@ export const createTeacher = asyncHandler(async (req, res) => {
   const name = ensureString(req.body.name, "name");
   const department = ensureString(req.body.department, "department");
   const email = req.body.email ? String(req.body.email) : undefined;
-  const subjectIds = Array.isArray(req.body.subjectIds) ? req.body.subjectIds : undefined;
+  const subjectIds = Array.isArray(req.body.subjectIds)
+    ? req.body.subjectIds.map((id) => ensureString(id, "subjectIds[]"))
+    : undefined;
   const maxClassesPerDay = req.body.maxClassesPerDay == null ? undefined : ensureNumber(req.body.maxClassesPerDay, "maxClassesPerDay", { min: 1, max: 24 });
   const maxClassesPerWeek = req.body.maxClassesPerWeek == null ? undefined : ensureNumber(req.body.maxClassesPerWeek, "maxClassesPerWeek", { min: 1, max: 168 });
   const maxConsecutiveClasses = req.body.maxConsecutiveClasses == null ? undefined : ensureNumber(req.body.maxConsecutiveClasses, "maxConsecutiveClasses", { min: 1, max: 24 });
@@ -44,7 +46,7 @@ export const updateTeacher = asyncHandler(async (req, res) => {
   if (req.body.name != null) patch.name = ensureString(req.body.name, "name");
   if (req.body.email != null) patch.email = String(req.body.email);
   if (req.body.department != null) patch.department = ensureString(req.body.department, "department");
-  if (req.body.subjectIds != null) patch.subjects = ensureArray(req.body.subjectIds, "subjectIds");
+  if (req.body.subjectIds != null) patch.subjects = ensureArray(req.body.subjectIds, "subjectIds").map((id) => ensureString(id, "subjectIds[]"));
   if (req.body.maxClassesPerDay != null) patch.maxClassesPerDay = ensureNumber(req.body.maxClassesPerDay, "maxClassesPerDay", { min: 1, max: 24 });
   if (req.body.maxClassesPerWeek != null) patch.maxClassesPerWeek = ensureNumber(req.body.maxClassesPerWeek, "maxClassesPerWeek", { min: 1, max: 168 });
   if (req.body.maxConsecutiveClasses != null) patch.maxConsecutiveClasses = ensureNumber(req.body.maxConsecutiveClasses, "maxConsecutiveClasses", { min: 1, max: 24 });

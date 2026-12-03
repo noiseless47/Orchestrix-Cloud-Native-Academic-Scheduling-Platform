@@ -1,21 +1,36 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useSchedule } from "@/hooks/useSchedule";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import axios from "axios";
 import { moveScheduleSlot, swapScheduleSlots } from "@/lib/api";
+import { getSchedules } from "@/lib/api";
 import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Select";
 import { PageHeader } from "@/components/common/PageHeader";
 import { useToast } from "@/hooks/useToast";
 import { DAYS } from "@/lib/helpers";
+import type { Routine } from "@/lib/types";
+import { EmptyState } from "@/components/common/EmptyState";
 
 type Location = { sectionName: string; day: string; period: number };
+const EMPTY_ROUTINE_SECTIONS: Routine["sections"] = [];
+
+function errorMessage(error: unknown, fallback: string) {
+  if (axios.isAxiosError<{ message?: string }>(error)) {
+    return error.response?.data?.message || error.message || fallback;
+  }
+  return error instanceof Error ? error.message : fallback;
+}
 
 export default function EditSchedulePage() {
-  const { list } = useSchedule();
+  const routinesQuery = useQuery<Routine[]>({ queryKey: ["schedules", "all"], queryFn: getSchedules });
+  const queryClient = useQueryClient();
   const { toast } = useToast();
-  const routine = list.data;
-  const sections = routine?.sections ?? [];
+  const [routineId, setRoutineId] = useState("");
+  const routines = routinesQuery.data ?? [];
+  const routine = routines.find((item) => item._id === routineId) ?? routines[0];
+  const sections = routine?.sections ?? EMPTY_ROUTINE_SECTIONS;
   const [sectionName, setSectionName] = useState("");
   const [source, setSource] = useState<Location | null>(null);
   const [swapTarget, setSwapTarget] = useState<Location | null>(null);
@@ -23,12 +38,13 @@ export default function EditSchedulePage() {
   const periods = routine?.periodsPerDay ?? 6;
 
   const currentSection = useMemo(
-    () => sections.find((section: any) => section.name === (sectionName || sections[0]?.name)),
+    () => sections.find((section) => section.name === (sectionName || sections[0]?.name)),
     [sections, sectionName],
   );
 
   const selectLocation = (day: string, period: number) => {
-    const location = { sectionName: currentSection?.name, day, period };
+    if (!currentSection) return;
+    const location = { sectionName: currentSection.name, day, period };
     if (!source) {
       if (!currentSection?.timetable?.[day]?.[period]) {
         toast("Select a filled class slot as the source.", "error");
@@ -57,12 +73,12 @@ export default function EditSchedulePage() {
         toDay: target.day,
         toPeriod: target.period,
       });
-      await list.refetch();
+      await Promise.all([routinesQuery.refetch(), queryClient.invalidateQueries({ queryKey: ["schedule"] })]);
       toast("Class moved successfully.");
       setSource(null);
       setSwapTarget(null);
-    } catch (error: any) {
-      toast(error?.response?.data?.message || "The move could not be applied.", "error");
+    } catch (error: unknown) {
+      toast(errorMessage(error, "The move could not be applied."), "error");
     } finally {
       setBusy(false);
     }
@@ -73,25 +89,35 @@ export default function EditSchedulePage() {
     setBusy(true);
     try {
       await swapScheduleSlots(routine._id, { first: source, second: swapTarget });
-      await list.refetch();
+      await Promise.all([routinesQuery.refetch(), queryClient.invalidateQueries({ queryKey: ["schedule"] })]);
       toast("Classes swapped successfully.");
       setSource(null);
       setSwapTarget(null);
-    } catch (error: any) {
-      toast(error?.response?.data?.message || "The swap could not be applied.", "error");
+    } catch (error: unknown) {
+      toast(errorMessage(error, "The swap could not be applied."), "error");
     } finally {
       setBusy(false);
     }
   };
 
-  if (list.isLoading) return <div className="page-heading"><h1>Loading schedule editor...</h1></div>;
-  if (!sections.length) return <div className="page-heading"><h1>No schedule to edit</h1><p>Generate a routine first.</p></div>;
+  if (routinesQuery.isLoading) return <div className="page-heading"><h1>Loading schedule editor...</h1></div>;
+  if (routinesQuery.isError) return <EmptyState title="Could not load schedules" description="Your schedules could not be loaded. Try again."><Button variant="secondary" onClick={() => routinesQuery.refetch()}>Retry</Button></EmptyState>;
+  if (!routine) return <EmptyState title="No schedule to edit" description="Generate a routine first." />;
+  if (!sections.length || !currentSection) return <EmptyState title="No editable sections" description="This routine does not contain any sections to edit." />;
 
   return (
     <div className="space-y-5">
       <PageHeader title="Edit schedule" description="Move or swap classes with conflict-safe validation." />
       <div className="rounded-md border bg-white p-4 space-y-4">
         <div className="flex flex-wrap items-end gap-3">
+          <Select label="Department, year, semester, and batch" value={routine._id} onChange={(event) => {
+            setRoutineId(event.target.value);
+            setSectionName("");
+            setSource(null);
+            setSwapTarget(null);
+          }}>
+            {routines.map((item) => <option key={item._id} value={item._id}>{item.department} · Year {item.year} · Semester {item.semester ?? "—"} · Batch {item.batchYear ?? "—"}</option>)}
+          </Select>
           <Select
             label="Section"
             value={currentSection?.name ?? ""}
@@ -101,7 +127,7 @@ export default function EditSchedulePage() {
               setSwapTarget(null);
             }}
           >
-            {sections.map((section: any) => <option key={section.name} value={section.name}>{section.name}</option>)}
+            {sections.map((section) => <option key={section.name} value={section.name}>{section.name}</option>)}
           </Select>
           {source && (
             <div className="rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm">

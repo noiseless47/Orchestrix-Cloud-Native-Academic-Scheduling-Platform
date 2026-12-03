@@ -9,11 +9,12 @@ import { useTeachers } from "@/hooks/useTeachers";
 import type { Routine, Teacher } from "@/lib/types";
 
 type TeacherOption = { teacherId: string; teacherName: string };
+const EMPTY_SECTIONS: Routine["sections"] = [];
 
 export default function TeacherTimetable({ routine }: { routine: Routine }) {
   const { list: teacherList } = useTeachers();
   const [teacherId, setTeacherId] = useState("");
-  const sections = routine.sections ?? [];
+  const sections = routine.sections ?? EMPTY_SECTIONS;
   const periodsPerDay = routine.periodsPerDay ?? 6;
 
   const teacherOptions = useMemo<TeacherOption[]>(() => {

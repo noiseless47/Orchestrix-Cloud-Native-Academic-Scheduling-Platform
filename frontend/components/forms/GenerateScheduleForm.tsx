@@ -2,8 +2,9 @@
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { useState } from "react";
+import type { LegacyScheduleFormInput } from "@/lib/types";
 
-export default function GenerateScheduleForm({ onSubmit }: { onSubmit: (data: any) => void }) {
+export default function GenerateScheduleForm({ onSubmit }: { onSubmit: (data: LegacyScheduleFormInput) => void }) {
   const [year, setYear] = useState("2025-26");
   const [periods, setPeriods] = useState(6);
   const [start, setStart] = useState("");

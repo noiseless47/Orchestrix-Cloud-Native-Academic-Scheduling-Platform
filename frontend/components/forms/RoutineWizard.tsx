@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { AlertCircle, LoaderCircle, Plus, Trash2 } from "lucide-react";
@@ -20,6 +20,9 @@ type SectionSetup = { id: string; name: string; subjects: SubjectRow[]; holidays
 type Cohort = { key: string; semester: number; batchYear: number; year: number };
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] as const;
+const EMPTY_SECTION_RECORDS: Section[] = [];
+const EMPTY_TEACHER_OPTIONS: Teacher[] = [];
+const EMPTY_SUBJECT_OPTIONS: SubjectOption[] = [];
 
 function errorMessage(error: unknown) {
   if (typeof error === "object" && error !== null && "response" in error) {
@@ -36,7 +39,7 @@ export default function RoutineWizard() {
   const { generateM } = useSchedule();
   const { toast } = useToast();
   const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [department, setDepartment] = useState("");
+  const [departmentChoice, setDepartmentChoice] = useState("");
   const [cohortKey, setCohortKey] = useState("");
   const [sections, setSections] = useState<SectionSetup[]>([]);
   const [constraints, setConstraints] = useState({
@@ -47,9 +50,12 @@ export default function RoutineWizard() {
     requireTeacherBalance: true,
   });
 
-  const sectionRecords: Section[] = sectionsQuery.data ?? [];
-  const teacherOptions: Teacher[] = teachersQuery.data ?? [];
+  const sectionRecords: Section[] = sectionsQuery.data ?? EMPTY_SECTION_RECORDS;
+  const teacherOptions: Teacher[] = teachersQuery.data ?? EMPTY_TEACHER_OPTIONS;
   const departments = useMemo(() => [...new Set(sectionRecords.map((section) => section.department).filter(Boolean))].sort(), [sectionRecords]);
+  const department = departments.includes(departmentChoice)
+    ? departmentChoice
+    : departments.includes("ISE") ? "ISE" : departments[0] ?? "";
   const cohorts = useMemo<Cohort[]>(() => {
     const matching = sectionRecords.filter((section) => section.department === department);
     const unique = new Map<string, Cohort>();
@@ -64,26 +70,18 @@ export default function RoutineWizard() {
     ? sectionRecords.filter((section) => section.department === department && section.semester === selectedCohort.semester && section.batchYear === selectedCohort.batchYear)
     : [], [sectionRecords, department, selectedCohort]);
 
-  useEffect(() => {
-    if (!department && departments.length) setDepartment(departments.includes("ISE") ? "ISE" : departments[0]);
-  }, [department, departments]);
-
-  useEffect(() => {
-    if (!cohorts.some((cohort) => cohort.key === cohortKey)) setCohortKey(cohorts[0]?.key ?? "");
-  }, [cohorts, cohortKey]);
-
   const subjectsQuery = useQuery<SubjectOption[]>({
     queryKey: ["subjects", "routine-generator", department, selectedCohort?.semester],
     queryFn: () => getSubjects({ department, semester: selectedCohort?.semester }),
     enabled: Boolean(department && selectedCohort),
   });
-  const subjectOptions: SubjectOption[] = subjectsQuery.data ?? [];
-  const eligibleTeachersFor = (subjectId: string) => teacherOptions.filter((teacher) =>
+  const subjectOptions: SubjectOption[] = subjectsQuery.data ?? EMPTY_SUBJECT_OPTIONS;
+  const eligibleTeachersFor = useCallback((subjectId: string) => teacherOptions.filter((teacher) =>
     teacher.subjects?.some((item) => String(item?._id ?? item) === subjectId),
-  );
+  ), [teacherOptions]);
   const schedulableSubjects = useMemo(() => subjectOptions.filter((subject) =>
     Number(subject.defaultClassesPerWeek) > 0 && eligibleTeachersFor(subject._id).length > 0,
-  ), [subjectOptions, teacherOptions]);
+  ), [subjectOptions, eligibleTeachersFor]);
   const subjectsWithoutAssignments = subjectOptions.filter((subject) =>
     !(Number(subject.defaultClassesPerWeek) > 0) || eligibleTeachersFor(subject._id).length === 0,
   );
@@ -153,7 +151,8 @@ export default function RoutineWizard() {
     setSections((current) => current.map((section, index) => {
       if (index !== sectionIndex) return section;
       const holidays = new Set(section.holidays);
-      holidays.has(day) ? holidays.delete(day) : holidays.add(day);
+      if (holidays.has(day)) holidays.delete(day);
+      else holidays.add(day);
       return { ...section, holidays: [...holidays] };
     }));
   };
@@ -180,7 +179,7 @@ export default function RoutineWizard() {
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <Select label="Department" value={department} disabled={sectionsQuery.isLoading || !departments.length} onChange={(event) => { setDepartment(event.target.value); setCohortKey(""); setSections([]); }}>
+                <Select label="Department" value={department} disabled={sectionsQuery.isLoading || !departments.length} onChange={(event) => { setDepartmentChoice(event.target.value); setCohortKey(""); setSections([]); }}>
                   {!departments.length && <option value="">{sectionsQuery.isLoading ? "Loading departments…" : "No configured departments"}</option>}
                   {departments.map((item) => <option key={item} value={item}>{item}</option>)}
                 </Select>
@@ -250,7 +249,6 @@ export default function RoutineWizard() {
 
                   <div className="space-y-3">
                     {section.subjects.map((row, rowIndex) => {
-                      const subject = subjectOptions.find((item) => item._id === row.subjectId);
                       const eligibleTeachers = eligibleTeachersFor(row.subjectId);
                       const usedIds = new Set(section.subjects.filter((_, index) => index !== rowIndex).map((item) => item.subjectId).filter(Boolean));
                       return <div key={`${section.id}-${rowIndex}`} className="grid grid-cols-1 items-end gap-3 rounded-xl border border-gray-200 p-3 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_150px_auto] md:p-4">

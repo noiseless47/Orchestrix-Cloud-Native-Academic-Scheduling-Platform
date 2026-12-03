@@ -25,7 +25,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   const classes = cn(base, variants[variant], className);
   if (href) {
     return (
-      <Link href={href as any} className={classes}>
+      <Link href={href} className={classes}>
         {children}
       </Link>
     );

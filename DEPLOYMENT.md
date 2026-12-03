@@ -1,441 +1,91 @@
-# Deployment Guide
+# Orchestrix deployment guide
 
-This guide provides comprehensive deployment instructions for the SNU Routine Generator application in various environments.
+This file describes the deployment paths that match the current repository. It does not claim that an AWS account or Kubernetes cluster has already been provisioned.
 
-## 🚀 Quick Deployment Options
+## Local Docker Compose
 
-### Option 1: Docker Compose (Recommended for Production)
+Prerequisites: Docker Compose v2 and Node 24 compatible images.
 
-**Prerequisites:**
-- Docker and Docker Compose installed
-- 2GB+ RAM available
+Create a local `.env` at the repository root. Keep it out of version control:
 
-**Steps:**
-```bash
-# Clone and navigate to project
-git clone <repository-url>
-cd routine-generator
-
-# Start all services
-docker-compose up -d
-
-# Check status
-docker-compose ps
+```dotenv
+MONGO_ROOT_USER=admin
+MONGO_ROOT_PASS=<strong-local-password>
+JWT_SECRET=<long-random-secret>
+NEXT_PUBLIC_API_URL=http://localhost:4000/api
+NEXT_PUBLIC_GOOGLE_CLIENT_ID=<Google-Web-client-ID>
+GOOGLE_CLIENT_ID=<same-Google-Web-client-ID>
+GOOGLE_ALLOWED_DOMAIN=<your-organization-domain>
+GOOGLE_ALLOWED_EMAILS=<comma-separated-authorized-emails>
+NODE_ENV=development
 ```
 
-**Access:**
-- Frontend: http://localhost:3000
-- Backend API: http://localhost:4000
-- MongoDB: localhost:27017
-
-**Stop services:**
-```bash
-docker-compose down
-```
-
-### Option 2: Manual Deployment
-
-**Prerequisites:**
-- Node.js 24+
-- MongoDB 5.0+
-- PM2 (for process management)
-
-**Steps:**
-```bash
-# Backend Setup
-cd backend
-npm ci --production
-pm2 start src/server.js --name "snu-backend"
-
-# Frontend Setup
-cd ../frontend
-npm ci
-npm run build
-pm2 start npm --name "snu-frontend" -- start
-```
-
-## ☁️ Cloud Deployment
-
-### Vercel + Railway (Modern Stack)
-
-#### Frontend on Vercel
-```bash
-# Install Vercel CLI
-npm i -g vercel
-
-# Deploy frontend
-cd frontend
-vercel --prod
-
-# Set environment variables in Vercel dashboard
-NEXT_PUBLIC_API_BASE_URL=https://your-backend-url.railway.app/api
-```
-
-#### Backend on Railway
-```bash
-# Install Railway CLI
-npm install -g @railway/cli
-
-# Deploy backend
-cd backend
-railway login
-railway deploy
-
-# Set environment variables in Railway dashboard
-PORT=4000
-MONGODB_URI=mongodb+srv://user:pass@cluster.mongodb.net/db
-FRONTEND_URL=https://your-frontend.vercel.app
-CORS_ORIGIN=https://your-frontend.vercel.app
-NODE_ENV=production
-```
-
-### AWS EC2 Deployment
-
-#### Server Setup
-```bash
-# Update system
-sudo apt update && sudo apt upgrade -y
-
-# Install Node.js
-curl -fsSL https://deb.nodesource.com/setup_18.x | sudo -E bash -
-sudo apt-get install -y nodejs
-
-# Install MongoDB
-wget -qO - https://www.mongodb.org/static/pgp/server-5.0.asc | sudo apt-key add -
-echo "deb [ arch=amd64,arm64 ] https://repo.mongodb.org/apt/ubuntu focal/mongodb-org/5.0 multiverse" | sudo tee /etc/apt/sources.list.d/mongodb-org-5.0.list
-sudo apt-get update
-sudo apt-get install -y mongodb-org
-
-# Start MongoDB
-sudo systemctl start mongod
-sudo systemctl enable mongod
-
-# Install PM2
-sudo npm install -g pm2
-
-# Install Nginx
-sudo apt install nginx -y
-```
-
-#### Application Deployment
-```bash
-# Clone repository
-git clone <repository-url>
-cd snu-routine-generator
-
-# Backend deployment
-cd backend
-npm ci --production
-pm2 start src/server.js --name "snu-backend"
-
-# Frontend deployment
-cd ../frontend
-npm ci
-npm run build
-pm2 start npm --name "snu-frontend" -- start
-
-# Setup PM2 to start on boot
-pm2 startup
-pm2 save
-```
-
-#### Nginx Configuration
-```bash
-# Create Nginx config
-sudo nano /etc/nginx/sites-available/snu-routine
-```
-
-```nginx
-server {
-    listen 80;
-    server_name your-domain.com;
-
-    # Frontend
-    location / {
-        proxy_pass http://localhost:3000;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection 'upgrade';
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_cache_bypass $http_upgrade;
-    }
-
-    # Backend API
-    location /api {
-        proxy_pass http://localhost:4000;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection 'upgrade';
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_cache_bypass $http_upgrade;
-    }
-}
-```
+Start the application and inspect health:
 
 ```bash
-# Enable site
-sudo ln -s /etc/nginx/sites-available/snu-routine /etc/nginx/sites-enabled/
-sudo nginx -t
-sudo systemctl restart nginx
+docker compose up --build -d
+docker compose ps
 ```
 
-### Google Cloud Platform
+The browser app is at `http://localhost:3000`; the gateway is at `http://localhost:4000`. For local HTTP, set `COOKIE_SECURE=false` and `FRONTEND_URL`/`CORS_ORIGIN` to `http://localhost:3000`. Google OAuth requires the origin and callback URL to be registered in the Google Cloud OAuth client.
 
-#### Using Cloud Run + Cloud SQL
+To stop the services, run `docker compose down`. Persistent Mongo volumes remain unless explicitly removed.
 
-1. **Setup Cloud SQL (MongoDB)**
-   ```bash
-   # Create MongoDB instance
-   gcloud sql instances create snu-mongodb \
-       --database-version=MONGO_5_0 \
-       --tier=db-f1-micro \
-       --region=us-central1
-   ```
+## Kubernetes
 
-2. **Build and Deploy Backend**
-   ```bash
-   cd backend
-   gcloud builds submit --tag gcr.io/PROJECT-ID/snu-backend
-   
-   gcloud run deploy snu-backend \
-       --image gcr.io/PROJECT-ID/snu-backend \
-       --platform managed \
-       --region us-central1 \
-       --allow-unauthenticated \
-       --set-env-vars=MONGODB_URI=mongodb://...
-   ```
+The manifests in `k8s/` deploy the Next.js frontend, API gateway, four domain services, and four MongoDB StatefulSets. The deployment workflow is opt-in and runs for pushes to `main` only when repository variable `KUBERNETES_DEPLOY_ENABLED` is exactly `true`.
 
-3. **Build and Deploy Frontend**
-   ```bash
-   cd frontend
-   gcloud builds submit --tag gcr.io/PROJECT-ID/snu-frontend
-   
-   gcloud run deploy snu-frontend \
-       --image gcr.io/PROJECT-ID/snu-frontend \
-       --platform managed \
-       --region us-central1 \
-       --allow-unauthenticated \
-       --set-env-vars=NEXT_PUBLIC_API_BASE_URL=https://BACKEND-URL/api
-   ```
+### Cluster prerequisites
 
-## 🔧 Environment Configuration
+- A reachable Kubernetes cluster with a default or configured StorageClass that supports `ReadWriteOnce` PVCs.
+- `kubectl`, NGINX Ingress Controller, and DNS pointing `APP_HOST` at the ingress address.
+- A TLS Secret named `orchestrix-tls` in namespace `routine-app`, created from a valid certificate for `APP_HOST`.
+- Confirmed backup and migration plan before using existing production data. The application does not automatically copy the legacy monolith database into the four service databases.
 
-### Production Environment Variables
+### GitHub configuration
 
-#### Backend (.env)
-```env
-# Server Configuration
-PORT=4000
-NODE_ENV=production
+Set these repository variables:
 
-# Database
-MONGODB_URI=mongodb+srv://username:password@cluster.mongodb.net/snu-routine-prod?authSource=admin
+- `KUBERNETES_DEPLOY_ENABLED=true` only after the cluster and secrets below are ready.
+- `APP_HOST` to a hostname only, such as `planner.example.edu` (no scheme or path). The frontend image is built with `https://APP_HOST/api` as its API base URL.
+- `NEXT_PUBLIC_GOOGLE_CLIENT_ID` to the Google OAuth Web client ID.
+- `GOOGLE_ALLOWED_DOMAIN` to the organization domain allowed to sign in. Production sign-in is rejected when this is missing.
 
-# CORS
-FRONTEND_URL=https://your-domain.com
-CORS_ORIGIN=https://your-domain.com
+Set these repository secrets:
 
-# Optional: Logging
-LOG_LEVEL=info
+- `DOCKER_USERNAME`, `DOCKER_PASSWORD` for Docker Hub image publication.
+- `KUBECONFIG_B64`, the base64-encoded kubeconfig for the target cluster.
+- `JWT_SECRET`, a long random signing secret.
+- `GOOGLE_ALLOWED_EMAILS`, a comma-separated allowlist of individual accounts permitted to use the shared workspace. Production sign-in is rejected when this is missing.
+- `MONGO_ROOT_USER`, `MONGO_ROOT_PASSWORD` for the four in-cluster MongoDB instances.
+- `SUBJECTS_MONGO_URI`, `TEACHERS_MONGO_URI`, `SECTIONS_MONGO_URI`, and `ROUTINES_MONGO_URI` for the respective services.
+
+The Mongo URIs must use the in-cluster service names and database names. URL-encode reserved characters in the username/password:
+
+```text
+mongodb://<encoded-user>:<encoded-password>@mongo-subjects:27017/routine_subjects?authSource=admin
+mongodb://<encoded-user>:<encoded-password>@mongo-teachers:27017/routine_teachers?authSource=admin
+mongodb://<encoded-user>:<encoded-password>@mongo-sections:27017/routine_sections?authSource=admin
+mongodb://<encoded-user>:<encoded-password>@mongo-routines:27017/routine_routines?authSource=admin
 ```
 
-#### Frontend (.env.local)
-```env
-# API Configuration
-NEXT_PUBLIC_API_BASE_URL=https://api.your-domain.com/api
+The URI credentials must match `MONGO_ROOT_USER` and `MONGO_ROOT_PASSWORD`. Keep these secrets out of manifests and logs. The workflow publishes SHA-tagged images, renders the host and image references into the manifests, applies runtime secrets, and waits for database and application rollouts.
 
-# Optional: Feature flags
-NEXT_PUBLIC_ENABLE_ANALYTICS=true
-```
+Each allowlisted email has the same shared workspace access; the application does not currently define separate admin/editor/viewer roles or isolate records by user. Only add accounts trusted to manage the department workspace.
 
-## 🔒 Security Considerations
+Google Cloud OAuth settings for the web client:
 
-### Database Security
-- Use strong passwords for MongoDB
-- Enable authentication in production
-- Use MongoDB Atlas for cloud deployments
-- Regular database backups
+- Authorized JavaScript origin: `https://APP_HOST`
+- Authorized redirect URI: `https://APP_HOST/api/auth/google/callback`
 
-### Application Security
-- Enable HTTPS in production
-- Use environment variables for secrets
-- Implement rate limiting
-- Add CORS restrictions
-- Regular security updates
+### Data migration
 
-### Docker Security
-```bash
-# Use non-root users (already configured in Dockerfiles)
-# Scan images for vulnerabilities
-docker scan snu-backend:latest
-docker scan snu-frontend:latest
+The migration utility in `backend/src/migrate-databases.js` copies legacy collections to the service databases. It is not run by CI or Kubernetes automatically because repeating it can overwrite destination records. Take a backup, verify source and destination URIs, run the migration once during a planned cutover, and verify record counts before directing traffic to the new deployment.
 
-# Use specific image versions
-FROM node:18.17.0-alpine  # Instead of node:18-alpine
-```
+### Manual manifest inspection
 
-## 📊 Monitoring & Logging
+The GitHub workflow performs environment substitution for `APP_HOST`, `DOCKER_USERNAME`, and `IMAGE_TAG`. For a manual deployment, set those variables, apply `k8s/namespace.yaml` first, create the documented secrets, then render and apply each remaining manifest. Do not apply the raw templates with unresolved `${...}` values.
 
-### Application Monitoring
-```bash
-# PM2 Monitoring
-pm2 monit
+## CI checks
 
-# View logs
-pm2 logs snu-backend
-pm2 logs snu-frontend
-
-# Restart on failure
-pm2 restart snu-backend
-```
-
-### Health Checks
-```bash
-# Backend health
-curl https://api.your-domain.com/api/health
-
-# Frontend health
-curl https://your-domain.com
-```
-
-### Docker Monitoring
-```bash
-# Container logs
-docker-compose logs -f backend
-docker-compose logs -f frontend
-
-# Resource usage
-docker stats
-```
-
-## 🔄 CI/CD Pipeline
-
-### GitHub Actions Example
-
-```yaml
-name: Deploy to Production
-
-on:
-  push:
-    branches: [main]
-
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v3
-      - uses: actions/setup-node@v3
-        with:
-          node-version: '18'
-      - run: npm ci
-      - run: npm test
-
-  deploy-backend:
-    needs: test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v3
-      - name: Deploy to Railway
-        uses: railway-app/railway-action@v1
-        with:
-          api-token: ${{ secrets.RAILWAY_TOKEN }}
-          service: backend
-
-  deploy-frontend:
-    needs: test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v3
-      - name: Deploy to Vercel
-        uses: amondnet/vercel-action@v20
-        with:
-          vercel-token: ${{ secrets.VERCEL_TOKEN }}
-          vercel-org-id: ${{ secrets.ORG_ID }}
-          vercel-project-id: ${{ secrets.PROJECT_ID }}
-```
-
-## 🚨 Troubleshooting
-
-### Common Deployment Issues
-
-1. **Port Conflicts**
-   ```bash
-   # Check port usage
-   sudo netstat -tlnp | grep :4000
-   sudo netstat -tlnp | grep :3000
-   
-   # Kill processes
-   sudo kill -9 <PID>
-   ```
-
-2. **Database Connection Issues**
-   ```bash
-   # Test MongoDB connection
-   mongo mongodb://username:password@host:port/database
-   
-   # Check logs
-   sudo tail -f /var/log/mongodb/mongod.log
-   ```
-
-3. **Memory Issues**
-   ```bash
-   # Check memory usage
-   free -h
-   docker stats
-   
-   # Increase swap space if needed
-   sudo fallocate -l 2G /swapfile
-   sudo chmod 600 /swapfile
-   sudo mkswap /swapfile
-   sudo swapon /swapfile
-   ```
-
-4. **Permission Issues**
-   ```bash
-   # Fix file permissions
-   sudo chown -R $USER:$USER /path/to/project
-   chmod -R 755 /path/to/project
-   ```
-
-## 📝 Backup Strategy
-
-### Database Backup
-```bash
-# MongoDB backup
-mongodump --uri="mongodb://username:password@host:port/database" --out=/backup/$(date +%Y%m%d)
-
-# Automated backup script
-#!/bin/bash
-BACKUP_DIR="/backup/mongodb"
-DATE=$(date +%Y%m%d_%H%M%S)
-mkdir -p $BACKUP_DIR
-
-mongodump --uri="$MONGODB_URI" --out="$BACKUP_DIR/$DATE"
-
-# Keep only last 7 days
-find $BACKUP_DIR -type d -mtime +7 -exec rm -rf {} \;
-```
-
-### Application Backup
-```bash
-# Backup source code and configurations
-tar -czf snu-routine-backup-$(date +%Y%m%d).tar.gz \
-    --exclude=node_modules \
-    --exclude=.git \
-    --exclude=logs \
-    .
-```
-
-## 📞 Support
-
-For deployment issues:
-1. Check this troubleshooting guide
-2. Review application logs
-3. Check infrastructure health
-4. Contact the development team
+Pull requests and pushes run backend tests, frontend lint/build, and container builds. Pushes publish Docker images. The Kubernetes deployment step is disabled until `KUBERNETES_DEPLOY_ENABLED=true` and all required repository configuration is present.

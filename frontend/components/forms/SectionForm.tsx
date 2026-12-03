@@ -2,8 +2,9 @@
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { useState } from "react";
+import type { SectionInput } from "@/lib/types";
 
-export default function SectionForm({ onSubmit, isPending = false }: { onSubmit: (data: any) => void; isPending?: boolean }) {
+export default function SectionForm({ onSubmit, isPending = false }: { onSubmit: (data: SectionInput) => void; isPending?: boolean }) {
   const [department, setDepartment] = useState("ISE");
   const [sectionName, setSectionName] = useState("");
   const [year, setYear] = useState("4");

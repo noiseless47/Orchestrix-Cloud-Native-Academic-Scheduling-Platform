@@ -112,8 +112,11 @@ export const getSchedule = asyncHandler(async (req, res) => {
       const batch = batchYear != null ? ensureNumber(batchYear, "batchYear", { min: 2026, max: 2100 }) : undefined;
       const routine = await routineService.getRoutine({ department: dep, year: yr, semester: sem, batchYear: batch });
       return res.json(routine);
-    } catch (e) {
-      return res.status(200).json({ department: dep, year: yr, sections: [], meta: { message: "No routine yet" } });
+    } catch (error) {
+      if (error?.status === 404) {
+        return res.status(200).json({ department: dep, year: yr, sections: [], meta: { message: "No routine yet" } });
+      }
+      throw error;
     }
   }
 

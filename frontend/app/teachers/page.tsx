@@ -35,7 +35,7 @@ export default function TeachersPage() {
       {list.isError && (
         <div className="rounded-md border bg-white p-4">
           <div className="text-sm text-red-600 mb-2">Failed to load teachers.</div>
-          <div className="text-xs text-gray-600 mb-3">{String((list.error as any)?.message ?? "Unknown error")}</div>
+          <div className="text-xs text-gray-600 mb-3">{list.error instanceof Error ? list.error.message : "Unknown error"}</div>
           <Button variant="secondary" onClick={() => list.refetch().then((result) => result.isError ? toast("Could not load teachers. Please retry.", "error") : toast("Teachers refreshed."))}>Retry</Button>
         </div>
       )}
@@ -43,8 +43,7 @@ export default function TeachersPage() {
         columns={[
           { key: "name", label: "Name" },
           { key: "department", label: "Department" },
-          { key: "teachable", label: "Teachable Subjects" },
-          { key: "assigned", label: "Assigned Subjects" },
+          { key: "teachable", label: "Subjects" },
           { key: "actions", label: "Actions" },
         ]}
         rows={list.data ?? []}
@@ -59,8 +58,6 @@ export default function TeachersPage() {
               return item.department;
             case "teachable":
               return renderSubjectList(item.subjects);
-            case "assigned":
-              return renderSubjectList(item.assignedSubjects);
             case "actions":
               return <ActionButtons onDelete={() => { if (window.confirm(`Delete ${item.name}? This action cannot be undone.`)) deleteM.mutate(item._id, { onSuccess: () => toast("Teacher deleted."), onError: () => toast("Could not delete teacher.", "error") }); }} />;
             default:

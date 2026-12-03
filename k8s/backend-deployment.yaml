@@ -17,7 +17,7 @@ spec:
     spec:
       containers:
         - name: gateway
-          image: docker.io/abhijitray/routine-backend:latest
+          image: docker.io/${DOCKER_USERNAME}/routine-backend:${IMAGE_TAG}
           imagePullPolicy: IfNotPresent
           command: ["node", "src/gateway.js"]
           ports:
@@ -42,7 +42,11 @@ spec:
                 secretKeyRef:
                   name: orchestrix-secrets
                   key: google-allowed-domain
-                  optional: true
+            - name: GOOGLE_ALLOWED_EMAILS
+              valueFrom:
+                secretKeyRef:
+                  name: orchestrix-secrets
+                  key: google-allowed-emails
           startupProbe:
             httpGet:
               path: /api/health
@@ -95,7 +99,7 @@ spec:
     spec:
       containers:
         - name: subjects
-          image: docker.io/abhijitray/routine-backend:latest
+          image: docker.io/${DOCKER_USERNAME}/routine-backend:${IMAGE_TAG}
           imagePullPolicy: IfNotPresent
           command: ["node", "src/service.js"]
           ports:
@@ -160,7 +164,7 @@ spec:
     spec:
       containers:
         - name: teachers
-          image: docker.io/abhijitray/routine-backend:latest
+          image: docker.io/${DOCKER_USERNAME}/routine-backend:${IMAGE_TAG}
           imagePullPolicy: IfNotPresent
           command: ["node", "src/service.js"]
           ports:
@@ -227,7 +231,7 @@ spec:
     spec:
       containers:
         - name: sections
-          image: docker.io/abhijitray/routine-backend:latest
+          image: docker.io/${DOCKER_USERNAME}/routine-backend:${IMAGE_TAG}
           imagePullPolicy: IfNotPresent
           command: ["node", "src/service.js"]
           ports:
@@ -292,7 +296,7 @@ spec:
     spec:
       containers:
         - name: routines
-          image: docker.io/abhijitray/routine-backend:latest
+          image: docker.io/${DOCKER_USERNAME}/routine-backend:${IMAGE_TAG}
           imagePullPolicy: IfNotPresent
           command: ["node", "src/service.js"]
           ports:

@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: orchestrix-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   validate:
     name: Validate application
@@ -42,11 +46,15 @@ jobs:
         working-directory: frontend
         run: npm run build
 
+      - name: Lint frontend
+        working-directory: frontend
+        run: npm run lint
+
       - name: Build backend container
         run: docker build -t orchestrix-backend:ci ./backend
 
       - name: Build frontend container
-        run: docker build -t orchestrix-frontend:ci ./frontend
+        run: docker build --build-arg NEXT_PUBLIC_API_URL=http://localhost:4000/api -t orchestrix-frontend:ci ./frontend
 
   publish:
     name: Publish Docker images
@@ -56,6 +64,15 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+
+      - name: Validate published frontend configuration
+        env:
+          APP_HOST: ${{ vars.APP_HOST }}
+          GOOGLE_CLIENT_ID: ${{ vars.NEXT_PUBLIC_GOOGLE_CLIENT_ID }}
+        run: |
+          test -n "$APP_HOST" || { echo "Repository variable APP_HOST is required to build the frontend image"; exit 1; }
+          test -n "$GOOGLE_CLIENT_ID" || { echo "Repository variable NEXT_PUBLIC_GOOGLE_CLIENT_ID is required"; exit 1; }
+          [[ "$APP_HOST" =~ ^[A-Za-z0-9.-]+$ && "$APP_HOST" != *..* && "$APP_HOST" != .* && "$APP_HOST" != *. ]] || { echo "APP_HOST must be a hostname only"; exit 1; }
 
       - name: Login to Docker Hub
         uses: docker/login-action@v3
@@ -78,7 +95,114 @@ jobs:
           context: ./frontend
           push: true
           build-args: |
+            NEXT_PUBLIC_API_URL=https://${{ vars.APP_HOST }}/api
             NEXT_PUBLIC_GOOGLE_CLIENT_ID=${{ vars.NEXT_PUBLIC_GOOGLE_CLIENT_ID }}
           tags: |
             ${{ secrets.DOCKER_USERNAME }}/routine-frontend:latest
             ${{ secrets.DOCKER_USERNAME }}/routine-frontend:${{ github.sha }}
+
+  deploy:
+    name: Deploy to Kubernetes
+    needs: publish
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.KUBERNETES_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      APP_HOST: ${{ vars.APP_HOST }}
+      DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+      IMAGE_TAG: ${{ github.sha }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure cluster access
+        env:
+          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
+        run: |
+          test -n "$KUBECONFIG_B64" || { echo "KUBECONFIG_B64 is required"; exit 1; }
+          mkdir -p "$HOME/.kube"
+          printf '%s' "$KUBECONFIG_B64" | base64 --decode > "$HOME/.kube/config"
+          chmod 600 "$HOME/.kube/config"
+          kubectl cluster-info
+
+      - name: Validate deployment configuration
+        env:
+          APP_HOST: ${{ vars.APP_HOST }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          GOOGLE_CLIENT_ID: ${{ vars.NEXT_PUBLIC_GOOGLE_CLIENT_ID }}
+          GOOGLE_ALLOWED_DOMAIN: ${{ vars.GOOGLE_ALLOWED_DOMAIN }}
+          GOOGLE_ALLOWED_EMAILS: ${{ secrets.GOOGLE_ALLOWED_EMAILS }}
+          MONGO_ROOT_USER: ${{ secrets.MONGO_ROOT_USER }}
+          MONGO_ROOT_PASSWORD: ${{ secrets.MONGO_ROOT_PASSWORD }}
+          SUBJECTS_MONGO_URI: ${{ secrets.SUBJECTS_MONGO_URI }}
+          TEACHERS_MONGO_URI: ${{ secrets.TEACHERS_MONGO_URI }}
+          SECTIONS_MONGO_URI: ${{ secrets.SECTIONS_MONGO_URI }}
+          ROUTINES_MONGO_URI: ${{ secrets.ROUTINES_MONGO_URI }}
+        run: |
+          for key in APP_HOST JWT_SECRET GOOGLE_CLIENT_ID GOOGLE_ALLOWED_DOMAIN GOOGLE_ALLOWED_EMAILS MONGO_ROOT_USER MONGO_ROOT_PASSWORD SUBJECTS_MONGO_URI TEACHERS_MONGO_URI SECTIONS_MONGO_URI ROUTINES_MONGO_URI; do
+            if [[ -z "${!key}" ]]; then echo "$key is required for deployment"; exit 1; fi
+          done
+          [[ "$APP_HOST" =~ ^[A-Za-z0-9.-]+$ && "$APP_HOST" != *..* && "$APP_HOST" != .* && "$APP_HOST" != *. ]] || { echo "APP_HOST must be a hostname only"; exit 1; }
+
+      - name: Create namespace and runtime secrets
+        env:
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          GOOGLE_CLIENT_ID: ${{ vars.NEXT_PUBLIC_GOOGLE_CLIENT_ID }}
+          GOOGLE_ALLOWED_DOMAIN: ${{ vars.GOOGLE_ALLOWED_DOMAIN }}
+          GOOGLE_ALLOWED_EMAILS: ${{ secrets.GOOGLE_ALLOWED_EMAILS }}
+          MONGO_ROOT_USER: ${{ secrets.MONGO_ROOT_USER }}
+          MONGO_ROOT_PASSWORD: ${{ secrets.MONGO_ROOT_PASSWORD }}
+          SUBJECTS_MONGO_URI: ${{ secrets.SUBJECTS_MONGO_URI }}
+          TEACHERS_MONGO_URI: ${{ secrets.TEACHERS_MONGO_URI }}
+          SECTIONS_MONGO_URI: ${{ secrets.SECTIONS_MONGO_URI }}
+          ROUTINES_MONGO_URI: ${{ secrets.ROUTINES_MONGO_URI }}
+        run: |
+          umask 077
+          secret_dir="$(mktemp -d)"
+          trap 'rm -rf "$secret_dir"' EXIT
+          write_secret() { printf '%s' "$2" > "$secret_dir/$1"; }
+          write_secret jwt-secret "$JWT_SECRET"
+          write_secret google-client-id "$GOOGLE_CLIENT_ID"
+          write_secret google-allowed-domain "$GOOGLE_ALLOWED_DOMAIN"
+          write_secret google-allowed-emails "$GOOGLE_ALLOWED_EMAILS"
+          write_secret mongo-username "$MONGO_ROOT_USER"
+          write_secret mongo-password "$MONGO_ROOT_PASSWORD"
+          write_secret subjects-uri "$SUBJECTS_MONGO_URI"
+          write_secret teachers-uri "$TEACHERS_MONGO_URI"
+          write_secret sections-uri "$SECTIONS_MONGO_URI"
+          write_secret routines-uri "$ROUTINES_MONGO_URI"
+          kubectl apply -f k8s/namespace.yaml
+          kubectl create secret generic orchestrix-secrets -n routine-app \
+            --from-file=jwt-secret="$secret_dir/jwt-secret" \
+            --from-file=google-client-id="$secret_dir/google-client-id" \
+            --from-file=google-allowed-domain="$secret_dir/google-allowed-domain" \
+            --from-file=google-allowed-emails="$secret_dir/google-allowed-emails" \
+            --dry-run=client -o yaml | kubectl apply -f -
+          kubectl create secret generic orchestrix-mongo-auth -n routine-app \
+            --from-file=username="$secret_dir/mongo-username" \
+            --from-file=password="$secret_dir/mongo-password" \
+            --dry-run=client -o yaml | kubectl apply -f -
+          kubectl create secret generic orchestrix-database-uris -n routine-app \
+            --from-file=subjects="$secret_dir/subjects-uri" \
+            --from-file=teachers="$secret_dir/teachers-uri" \
+            --from-file=sections="$secret_dir/sections-uri" \
+            --from-file=routines="$secret_dir/routines-uri" \
+            --dry-run=client -o yaml | kubectl apply -f -
+          kubectl get secret orchestrix-tls -n routine-app
+
+      - name: Apply Kubernetes manifests
+        run: |
+          for file in k8s/*.yaml; do
+            [[ "$file" == "k8s/namespace.yaml" ]] && continue
+            envsubst '${APP_HOST} ${DOCKER_USERNAME} ${IMAGE_TAG}' < "$file" | kubectl apply -f -
+          done
+
+      - name: Wait for database and application rollouts
+        run: |
+          for name in mongo-subjects mongo-teachers mongo-sections mongo-routines; do
+            kubectl rollout status "statefulset/$name" -n routine-app --timeout=5m
+          done
+          for name in subjects teachers sections routines gateway frontend; do
+            kubectl rollout status "deployment/$name" -n routine-app --timeout=5m
+          done

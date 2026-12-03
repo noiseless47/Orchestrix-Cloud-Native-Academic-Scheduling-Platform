@@ -27,8 +27,7 @@ if (!MONGO_URI) {
   process.exit(1);
 }
 
-// Debug (remove later if you want)
-console.log("Using Mongo URI:", MONGO_URI);
+console.log("Connecting to MongoDB");
 
 // Start server
 (async () => {

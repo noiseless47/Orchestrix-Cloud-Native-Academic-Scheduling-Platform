@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Select } from "@/components/ui/Select";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -21,7 +22,8 @@ import {
   WandSparkles,
 } from "lucide-react";
 import { getSections, getSubjects, getTeachers } from "@/lib/api";
-import { useSchedule } from "@/hooks/useSchedule";
+import { getSchedules } from "@/lib/api";
+import type { Routine, RoutineSection } from "@/lib/types";
 
 const fetchCounts = async () => {
   const [teachers, subjects, sections] = await Promise.all([
@@ -38,21 +40,24 @@ const shortcuts = [
   { title: "Create a section", description: "Organize a student group", href: "/sections", icon: Boxes, tone: "amber" },
   { title: "Build a routine", description: "Generate a clash-aware plan", href: "/schedule/generate", icon: WandSparkles, tone: "mint" },
 ];
+const EMPTY_ROUTINE_SECTIONS: RoutineSection[] = [];
 
 export default function DashboardPage() {
   const [query, setQuery] = useState("");
+  const [routineId, setRoutineId] = useState("");
   const counts = useQuery({ queryKey: ["counts"], queryFn: fetchCounts });
-  const schedule = useSchedule();
-  const sections = schedule.list.data?.sections ?? [];
-  const periods = schedule.list.data?.periodsPerDay ?? 0;
+  const routinesQuery = useQuery<Routine[]>({ queryKey: ["schedules", "all"], queryFn: getSchedules });
+  const routines = routinesQuery.data ?? [];
+  const routine = routines.find((item) => item._id === routineId) ?? routines[0];
+  const sections = routine?.sections ?? EMPTY_ROUTINE_SECTIONS;
+  const periods = routine?.periodsPerDay ?? 0;
   const scheduledSlots = useMemo(
     () =>
       sections.reduce(
-        (total: number, section: any) =>
+        (total: number, section: RoutineSection) =>
           total +
           Object.values(section.timetable ?? {}).reduce(
-            (dayTotal: number, day: any) =>
-              dayTotal + (Array.isArray(day) ? day.filter(Boolean).length : 0),
+            (dayTotal: number, day) => dayTotal + day.filter(Boolean).length,
             0,
           ),
         0,
@@ -64,7 +69,7 @@ export default function DashboardPage() {
     { label: "Teaching team", value: counts.data?.teachers, icon: Users, href: "/teachers", color: "violet", note: "teachers in your department" },
     { label: "Course catalog", value: counts.data?.subjects, icon: BookOpen, href: "/subjects", color: "blue", note: "subjects ready to assign" },
     { label: "Student groups", value: counts.data?.sections, icon: Boxes, href: "/sections", color: "amber", note: "sections across all years" },
-    { label: "Classes placed", value: scheduledSlots || (schedule.list.isLoading ? undefined : 0), icon: CalendarCheck2, href: "/schedule/view", color: "mint", note: "periods in the current routine" },
+    { label: "Classes placed", value: routine ? scheduledSlots : undefined, icon: CalendarCheck2, href: "/schedule/view", color: "mint", note: "periods in the selected routine" },
   ];
   const filtered = shortcuts.filter((item) =>
     `${item.title} ${item.description}`.toLowerCase().includes(query.toLowerCase()),
@@ -113,7 +118,7 @@ export default function DashboardPage() {
           <Link className={`stat-card stat-${color}`} href={href} key={label} style={{ animationDelay: `${index * 65}ms` }}>
             <div className="stat-card-top"><span className="stat-icon"><Icon size={18} /></span><ArrowUpRight size={16} className="stat-arrow" /></div>
             <div className="stat-value">
-              {(counts.isLoading && label !== "Classes placed") || (schedule.list.isLoading && label === "Classes placed")
+              {(counts.isLoading && label !== "Classes placed") || (routinesQuery.isLoading && label === "Classes placed")
                 ? <span className="skeleton-number" />
                 : value ?? "—"}
             </div>
@@ -146,22 +151,30 @@ export default function DashboardPage() {
             ))}
           </div>
           <Link className="panel-cta" href={routineExists ? "/schedule/view" : "/schedule/generate"}>
-            {routineExists ? "Open your current timetable" : "Continue to routine builder"}<ArrowRight size={15} />
+            {routineExists ? "Open selected timetable" : "Continue to routine builder"}<ArrowRight size={15} />
           </Link>
         </div>
 
         <div className="panel routine-panel">
           <div className="panel-heading">
-            <div><div className="eyebrow"><span className="eyebrow-line" /> CURRENT ROUTINE</div><h2>{routineExists ? "Your timetable is ready" : "Your schedule starts here"}</h2></div>
-            <div className={`routine-status ${routineExists ? "status-ready" : "status-empty"}`}><span />{routineExists ? "ACTIVE" : "NOT BUILT"}</div>
+            <div><div className="eyebrow"><span className="eyebrow-line" /> SELECTED ROUTINE</div><h2>{routinesQuery.isError ? "Could not load schedule" : routineExists ? "Your timetable is ready" : "Your schedule starts here"}</h2></div>
+            <div className={`routine-status ${routineExists && !routinesQuery.isError ? "status-ready" : "status-empty"}`}><span />{routinesQuery.isError ? "UNAVAILABLE" : routineExists ? "ACTIVE" : "NOT BUILT"}</div>
           </div>
-          {schedule.list.isLoading ? (
+            {routinesQuery.isLoading ? (
             <div className="routine-preview-loading"><span /><span /><span /></div>
+          ) : routinesQuery.isError ? (
+            <div className="space-y-3 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-900" role="alert">
+              <p>Could not load routines. The workspace routine summary may be out of date.</p>
+              <button type="button" className="font-semibold underline focus-visible:outline focus-visible:outline-2" onClick={() => routinesQuery.refetch()}>Retry</button>
+            </div>
           ) : routineExists ? (
             <>
+                <Select label="Department, year, semester, and batch" value={routine?._id ?? ""} onChange={(event) => setRoutineId(event.target.value)}>
+                  {routines.map((item) => <option key={item._id} value={item._id}>{item.department} · Year {item.year} · Semester {item.semester ?? "—"} · Batch {item.batchYear ?? "—"}</option>)}
+                </Select>
               <div className="routine-summary">
                 <div className="routine-summary-icon"><CalendarDays size={21} /></div>
-                <div><strong>{schedule.list.data?.department || "Department routine"}</strong><span>{sections.length} {sections.length === 1 ? "section" : "sections"} <i>·</i> {periods || "—"} periods per day</span></div>
+                <div><strong>{routine?.department || "Department routine"}</strong><span>{sections.length} {sections.length === 1 ? "section" : "sections"} <i>·</i> {periods || "—"} periods per day</span></div>
               </div>
               <div className="routine-foot"><span><Clock3 size={14} /> Semester overview</span><Link href="/schedule/view">View timetable <ArrowRight size={14} /></Link></div>
             </>
@@ -195,7 +208,7 @@ export default function DashboardPage() {
               <span className="quick-arrow"><ArrowUpRight size={16} /></span>
             </Link>
           ))}
-          {filtered.length === 0 && <div className="no-actions"><CircleAlert size={17} /> No actions match "{query}".</div>}
+          {filtered.length === 0 && <div className="no-actions"><CircleAlert size={17} /> No actions match &quot;{query}&quot;.</div>}
         </div>
       </section>
 
