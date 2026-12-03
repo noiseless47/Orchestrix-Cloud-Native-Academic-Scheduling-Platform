@@ -102,3 +102,9 @@ variables.tfvars
 *.tfvars.json
 
 Report/
+!Report/
+Report/*
+!Report/*.tex
+!Report/*.bib
+Report/MSA_Report.tex
+Report/MSA_Report-blx.bib
